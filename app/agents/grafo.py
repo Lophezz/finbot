@@ -16,6 +16,7 @@ from app.agents.base import criar_agente, fontes_do_turno
 from app.agents.chatbot import no_chatbot
 from app.llm.observabilidade import callbacks, rastrear
 from app.repository import checkpointer, conversas, perfis
+from app.tools.conhecimento import buscar_documentos
 from app.tools.mercado import FERRAMENTAS_MERCADO
 from app.utils.mensagens import conversa_limpa
 
@@ -29,8 +30,9 @@ class EstadoChat(TypedDict, total=False):
 
 # ---------- Montagem ----------
 def montar_grafo(memoria=None):
-    # O grafo agora é o agente com ferramentas (o loop pensar ⇄ ferramentas de base.py).
-    return criar_agente("finbot", "sistema", FERRAMENTAS_MERCADO, checkpointer=memoria)
+    # O agente agora tem as ferramentas de mercado + a busca em documentos.
+    return criar_agente("finbot", "sistema", FERRAMENTAS_MERCADO + [buscar_documentos], checkpointer=memoria)
+    
 
 
 @lru_cache
@@ -38,12 +40,12 @@ def grafo():
     """Compila uma única vez, com a memória no MongoDB."""
     return montar_grafo(checkpointer.criar_checkpointer())
 
-
 def executar(pergunta: str, sessao: str, usuario: str = "anonimo") -> dict:
     # thread_id identifica a conversa: o checkpointer guarda um histórico para cada sessão.
     config = {"configurable": {"thread_id": sessao}, "callbacks": callbacks()}
     # Só a pergunta nova vai na entrada; o histórico anterior vem do checkpointer.
     entrada = {"messages": [HumanMessage(pergunta)], "perfil": perfis.texto_perfil(usuario)}
+    entrada["passos"] = 0  # zera o contador do guardrail a cada pergunta nova
     with rastrear(sessao, usuario):
         # Roda o grafo do START ao END e devolve o estado final.
         estado = grafo().invoke(entrada, config)
